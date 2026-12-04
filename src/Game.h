@@ -37,6 +37,7 @@ private:
     using Relogio = std::chrono::steady_clock;
 
     double agoraSeg() const;
+    double fatorEscala() const;
     bool obterQuadro();
     void sincronizar(double inicioLoop);
     int executarMenu();
@@ -52,6 +53,7 @@ private:
     std::string novaPalavra();
 
     void desenharHud(double t);
+    void desenharEnvio(double t);
     void desenharMenu(double t);
     void desenharPainelLetra(char letra, int cx, int cy, double altura);
     void desenharSimbolos(const std::string& codigo, int cx, int cy, double escala, cv::Scalar cor);
@@ -90,6 +92,12 @@ private:
 
     double verdeAte_ = 0.0, vermelhoAte_ = 0.0, recordeAte_ = 0.0;
     std::string mensagemFlash_;
+
+    // Feedback de envio: último símbolo e última letra (para animações).
+    char simboloEnviado_ = '\0';
+    double simboloEnviadoAte_ = 0.0;
+    char letraConfirmada_ = '\0';
+    double letraConfirmadaAte_ = 0.0;
 
     int cardCx_ = 0, cardCy_ = 0;
     int letrasDecodificadas_ = 0;

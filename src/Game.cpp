@@ -23,6 +23,11 @@ const int PONTOS_LIVRE = 5;
 const int PONTOS_SEQUENCIA = 5;  // bonus por sequencia de acertos
 const char* PALAVRAS[] = {"SOS", "OLA", "MORSE", "CASA", "CODIGO", "JAVA", "CPP", "FLUXO"};
 const int NUM_PALAVRAS = static_cast<int>(sizeof(PALAVRAS) / sizeof(PALAVRAS[0]));
+
+// Escurece uma cor proporcionalmente (efeito de fade).
+cv::Scalar fade(cv::Scalar c, double a) {
+    return cv::Scalar(c[0] * a, c[1] * a, c[2] * a);
+}
 }  // namespace
 
 Game::Game(const Config& cfg) : cfg_(cfg) {
@@ -31,6 +36,12 @@ Game::Game(const Config& cfg) : cfg_(cfg) {
 
 double Game::agoraSeg() const {
     return std::chrono::duration<double>(Relogio::now() - tInicioPonto_).count();
+}
+
+double Game::fatorEscala() const {
+    if (quadro_.empty()) return 1.0;
+    const double s = static_cast<double>(quadro_.rows) / 720.0;
+    return std::max(0.65, std::min(s, 2.0));
 }
 
 void Game::log(const std::string& msg) const {
@@ -232,14 +243,20 @@ void Game::processarGestos(const HandDetector::Info& inf, double t) {
 
 void Game::emitirPonto() {
     dec_.adicionarPonto();
-    tUltimoSimboloSeg_ = agoraSeg();
+    const double t = agoraSeg();
+    tUltimoSimboloSeg_ = t;
+    simboloEnviado_ = '.';
+    simboloEnviadoAte_ = t + 0.45;
     som_.tocarPonto();
     if (cfg_.debug) log("ponto -> buffer [" + dec_.bufferTexto() + "]");
 }
 
 void Game::emitirTraco() {
     dec_.adicionarTraco();
-    tUltimoSimboloSeg_ = agoraSeg();
+    const double t = agoraSeg();
+    tUltimoSimboloSeg_ = t;
+    simboloEnviado_ = '-';
+    simboloEnviadoAte_ = t + 0.6;
     som_.tocarTraco();
     if (cfg_.debug) log("traco -> buffer [" + dec_.bufferTexto() + "]");
 }
@@ -258,6 +275,8 @@ void Game::finalizarLetra() {
     }
     ++letrasDecodificadas_;
     log("letra decodificada: " + std::string(1, ch));
+    letraConfirmada_ = ch;
+    letraConfirmadaAte_ = t + 0.9;
 
     switch (modo_) {
         case Modo::PRATICA:
@@ -336,6 +355,8 @@ std::string Game::novaPalavra() {
 void Game::desenharHud(double t) {
     if (quadro_.empty()) return;
     const int W = quadro_.cols, H = quadro_.rows;
+    const double esc = fatorEscala();
+    auto S = [esc](double v) { return static_cast<int>(v * esc); };
     desenharFaixaSuperior();
 
     if (modo_ == Modo::PRATICA || modo_ == Modo::PALAVRA) {
@@ -343,43 +364,45 @@ void Game::desenharHud(double t) {
                                ? alvo_
                                : (indicePalavra_ < palavra_.size() ? palavra_[indicePalavra_] : 'A');
         cardCx_ = static_cast<int>(W * 0.30);
-        cardCy_ = static_cast<int>(H * 0.44);
-        desenharPainelLetra(letra, cardCx_, cardCy_, H * 0.52);
+        cardCy_ = static_cast<int>(H * 0.47);
+        const double altura = H * 0.42;
+        desenharPainelLetra(letra, cardCx_, cardCy_, altura);
 
-        desenharSimbolos(cartas_.codigo(letra), cardCx_,
-                         cardCy_ + static_cast<int>(H * 0.26) + 40, 1.6,
+        const int baseY = cardCy_ + static_cast<int>(altura / 2);
+        desenharSimbolos(cartas_.codigo(letra), cardCx_, baseY + S(28), 1.5 * esc,
                          cv::Scalar(80, 220, 255));
         if (!dec_.vazio()) {
             cv::Scalar corBuf = MorseDecoder::prefixoValido(dec_.bufferTexto())
                                     ? cv::Scalar(0, 255, 120)
                                     : cv::Scalar(0, 60, 255);
-            desenharSimbolos(dec_.bufferTexto(), cardCx_,
-                             cardCy_ + static_cast<int>(H * 0.26) + 90, 1.4, corBuf);
+            desenharSimbolos(dec_.bufferTexto(), cardCx_, baseY + S(66), 1.3 * esc, corBuf);
         }
 
         if (modo_ == Modo::PALAVRA) {
             desenharTextoCentral("palavra: " + palavra_.substr(0, indicePalavra_) +
                                      " [" + palavra_.substr(indicePalavra_) + "]",
-                                 cv::Scalar(255, 255, 255), H - 80, 0.9);
+                                 cv::Scalar(255, 255, 255), H - S(64), 0.85 * esc);
         }
     } else if (modo_ == Modo::LIVRE) {
-        desenharTextoCentral("RADIO MORSE - envie qualquer letra", cv::Scalar(255, 230, 120), 150, 1.1);
+        desenharTextoCentral("RADIO MORSE - envie qualquer letra",
+                             cv::Scalar(255, 230, 120), S(150), 1.0 * esc);
         std::string visivel = textoLivre_.size() > 60 ? textoLivre_.substr(textoLivre_.size() - 60)
                                                       : textoLivre_;
         desenharTextoCentral(visivel.empty() ? "( ... )" : visivel,
-                             cv::Scalar(255, 255, 255), 260, 1.4);
-        desenharSimbolos(dec_.bufferTexto(), W / 2, 360, 1.6, cv::Scalar(0, 255, 120));
+                             cv::Scalar(255, 255, 255), S(255), 1.3 * esc);
+        desenharSimbolos(dec_.bufferTexto(), W / 2, S(340), 1.5 * esc, cv::Scalar(0, 255, 120));
     }
 
+    desenharEnvio(t);
     desenharStatusMao(t);
 
-    // Rastreador da mão (caixa + centro).
     if (!teclado_) det_.desenharTracker(quadro_);
 
     if (t < verdeAte_) {
         cv::rectangle(quadro_, cv::Rect(0, 0, W, H), cv::Scalar(0, 255, 0), 16);
         if (!check_.empty() && cardCx_ > 0)
-            sobrepor(quadro_, check_, cardCx_ - 40, cardCy_ - static_cast<int>(H * 0.26) - 60, 0.9);
+            sobrepor(quadro_, check_, cardCx_ - S(36),
+                     cardCy_ - static_cast<int>(H * 0.21) - S(36), 0.85 * esc);
     }
     if (t < vermelhoAte_) {
         cv::rectangle(quadro_, cv::Rect(0, 0, W, H), cv::Scalar(0, 0, 255), 16);
@@ -387,10 +410,10 @@ void Game::desenharHud(double t) {
     if (!mensagemFlash_.empty() && (t < verdeAte_ || t < vermelhoAte_)) {
         desenharFaixa(mensagemFlash_,
                       (t < verdeAte_ ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 0, 255)),
-                      static_cast<int>(H * 0.72), 1.0);
+                      static_cast<int>(H * 0.78), 0.9 * esc);
     }
     if (t < recordeAte_) {
-        desenharFaixa("NOVO RECORD!", cv::Scalar(0, 255, 255), static_cast<int>(H * 0.30), 1.3);
+        desenharFaixa("NOVO RECORD!", cv::Scalar(0, 255, 255), static_cast<int>(H * 0.30), 1.15 * esc);
     }
 
     moedas_.atualizar(1.0 / 30.0);
@@ -398,41 +421,80 @@ void Game::desenharHud(double t) {
 
     desenharTextoCentral(teclado_ ? "ESC menu | . ponto | - traco | espaco confirma | q sair"
                                   : "ESC menu | q sair",
-                         cv::Scalar(150, 150, 160), H - 18, 0.5, 1);
+                         cv::Scalar(150, 150, 160), H - S(16), 0.5 * esc, 1);
+}
+
+void Game::desenharEnvio(double t) {
+    if (quadro_.empty()) return;
+    const int W = quadro_.cols, H = quadro_.rows;
+    const double esc = fatorEscala();
+    auto S = [esc](double v) { return static_cast<int>(v * esc); };
+
+    // Flash do último símbolo ou letra enviados (topo, centro).
+    const int flashY = static_cast<int>(H * 0.135);
+    if (t < letraConfirmadaAte_ && letraConfirmada_ != '\0') {
+        const double a = std::max(0.0, std::min((letraConfirmadaAte_ - t) / 0.9, 1.0));
+        const std::string s(1, letraConfirmada_);
+        const cv::Size sz = cv::getTextSize(s, cv::FONT_HERSHEY_SIMPLEX, 2.0 * esc, 3, nullptr);
+        cv::putText(quadro_, s, cv::Point((W - sz.width) / 2, flashY + sz.height / 2),
+                    cv::FONT_HERSHEY_SIMPLEX, 2.0 * esc, fade(cv::Scalar(80, 220, 255), a),
+                    std::max(2, S(3)));
+    } else if (t < simboloEnviadoAte_ && simboloEnviado_ != '\0') {
+        const double a = std::max(0.0, std::min((simboloEnviadoAte_ - t) / 0.45, 1.0));
+        desenharSimbolos(std::string(1, simboloEnviado_), W / 2, flashY, 3.0 * esc,
+                         fade(cv::Scalar(80, 220, 255), a));
+    }
+
+    // Barra que drena até a confirmação da letra.
+    if (!dec_.vazio()) {
+        const double restante = GAP_LETRA_MS - 1000.0 * (t - tUltimoSimboloSeg_);
+        const double frac = std::max(0.0, std::min(restante / GAP_LETRA_MS, 1.0));
+        const int bw = static_cast<int>(0.30 * W);
+        const int bh = std::max(5, S(7));
+        const int bx = (W - bw) / 2, by = static_cast<int>(H * 0.20);
+        retanguloTranslucido(quadro_, cv::Rect(bx, by, bw, bh), cv::Scalar(60, 60, 80), 0.7);
+        retanguloTranslucido(quadro_, cv::Rect(bx, by, static_cast<int>(bw * frac), bh),
+                             cv::Scalar(0, 220, 120), 0.95);
+    }
 }
 
 void Game::desenharMenu(double) {
     if (quadro_.empty()) return;
     const int W = quadro_.cols, H = quadro_.rows;
+    const double esc = fatorEscala();
+    auto S = [esc](double v) { return static_cast<int>(v * esc); };
     retanguloTranslucido(quadro_, cv::Rect(0, 0, W, H), cv::Scalar(24, 26, 38), 0.55);
 
-    desenharTextoCentral("C O D I G O   M O R S E", cv::Scalar(120, 220, 255), 110, 1.6, 3);
-    desenharTextoCentral("telegrafia por gestos com a mao", cv::Scalar(220, 220, 220), 150, 0.7);
+    desenharTextoCentral("C O D I G O   M O R S E", cv::Scalar(120, 220, 255),
+                         static_cast<int>(H * 0.16), 1.4 * esc, std::max(2, S(3)));
+    desenharTextoCentral("telegrafia por gestos com a mao", cv::Scalar(220, 220, 220),
+                         static_cast<int>(H * 0.22), 0.7 * esc);
 
-    int y = 220;
+    int y = static_cast<int>(H * 0.34);
     struct Opcao { const char* tecla; const char* texto; };
     const Opcao opcoes[] = {
-        {"1", "Praticar letra (a imagem mostra a letra -> voce faz o codigo)"},
-        {"2", "Soletrar palavra (letra por letra)"},
-        {"3", "Radio Morse (decodifica tudo o que voce enviar)"},
+        {"1", "Praticar letra"},
+        {"2", "Soletrar palavra"},
+        {"3", "Radio Morse (livre)"},
         {"4", "Sair"},
     };
     for (const auto& o : opcoes) {
-        cv::putText(quadro_, std::string(o.tecla) + " - " + o.texto,
-                    cv::Point(W / 2 - 320, y), cv::FONT_HERSHEY_SIMPLEX, 0.7,
-                    cv::Scalar(255, 255, 255), 2);
-        y += 46;
+        const std::string linha = std::string(o.tecla) + " - " + o.texto;
+        const cv::Size sz = cv::getTextSize(linha, cv::FONT_HERSHEY_SIMPLEX, 0.7 * esc, S(2), nullptr);
+        cv::putText(quadro_, linha, cv::Point((W - sz.width) / 2, y),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.7 * esc, cv::Scalar(255, 255, 255), std::max(1, S(2)));
+        y += S(42);
     }
 
     desenharTextoCentral("RECORD: " + std::to_string(rec_.recorde()),
-                         cv::Scalar(255, 230, 120), y + 30, 0.9, 2);
+                         cv::Scalar(255, 230, 120), y + S(24), 0.8 * esc, S(2));
 
     if (teclado_)
         desenharTextoCentral("SEM CAMERA: use o teclado ( . = ponto, - = traco, espaco = confirmar )",
-                             cv::Scalar(255, 170, 80), y + 70, 0.55);
+                             cv::Scalar(255, 170, 80), y + S(60), 0.5 * esc);
     else
         desenharTextoCentral("feche a mao rapidamente = PONTO | segure = TRACO",
-                             cv::Scalar(200, 200, 200), y + 70, 0.55);
+                             cv::Scalar(200, 200, 200), y + S(60), 0.5 * esc);
 }
 
 void Game::desenharPainelLetra(char letra, int cx, int cy, double altura) {
@@ -484,17 +546,23 @@ void Game::desenharTextoCentral(const std::string& texto, cv::Scalar cor, int y,
 
 void Game::desenharFaixa(const std::string& texto, cv::Scalar cor, int y, double escala) {
     if (texto.empty()) return;
-    const cv::Size sz = cv::getTextSize(texto, cv::FONT_HERSHEY_SIMPLEX, escala, 2, nullptr);
-    int cx = (quadro_.cols - sz.width) / 2 - 20;
-    int w = sz.width + 40, h = sz.height + 24;
+    const double esc = fatorEscala();
+    const int th = std::max(1, static_cast<int>(2 * esc));
+    const cv::Size sz = cv::getTextSize(texto, cv::FONT_HERSHEY_SIMPLEX, escala, th, nullptr);
+    const int padX = static_cast<int>(20 * esc), padY = static_cast<int>(12 * esc);
+    int cx = (quadro_.cols - sz.width) / 2 - padX;
+    int w = sz.width + 2 * padX, h = sz.height + 2 * padY;
     cv::Rect r(cx, y - h / 2, w, h);
     retanguloTranslucido(quadro_, r, cv::Scalar(20, 20, 28), 0.55);
-    cv::putText(quadro_, texto, cv::Point(cx + 20, y + sz.height / 2 - 4),
-                cv::FONT_HERSHEY_SIMPLEX, escala, cor, 2);
+    cv::putText(quadro_, texto, cv::Point(cx + padX, y + sz.height / 2 - padY / 3),
+                cv::FONT_HERSHEY_SIMPLEX, escala, cor, th);
 }
 
 void Game::desenharFaixaSuperior() {
-    cv::Rect r(0, 0, quadro_.cols, std::min(quadro_.rows, 52));
+    const double esc = fatorEscala();
+    auto S = [esc](double v) { return static_cast<int>(v * esc); };
+    const int barH = std::min(quadro_.rows, S(50));
+    cv::Rect r(0, 0, quadro_.cols, barH);
     retanguloTranslucido(quadro_, r, cv::Scalar(20, 22, 32), 0.6);
 
     std::string modoNome = "MENU";
@@ -504,17 +572,19 @@ void Game::desenharFaixaSuperior() {
 
     char buf[128];
     std::snprintf(buf, sizeof(buf), "PONTOS: %d   RECORD: %d", pontos_, rec_.recorde());
-    cv::putText(quadro_, buf, cv::Point(16, 34), cv::FONT_HERSHEY_SIMPLEX, 0.65,
-                cv::Scalar(255, 255, 255), 2);
-    const cv::Size sz = cv::getTextSize(modoNome, cv::FONT_HERSHEY_SIMPLEX, 0.6, 1, nullptr);
-    cv::putText(quadro_, modoNome, cv::Point(quadro_.cols - sz.width - 16, 34),
-                cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(120, 220, 255), 1);
+    cv::putText(quadro_, buf, cv::Point(S(14), S(32)), cv::FONT_HERSHEY_SIMPLEX, 0.6 * esc,
+                cv::Scalar(255, 255, 255), std::max(1, S(2)));
+    const cv::Size sz = cv::getTextSize(modoNome, cv::FONT_HERSHEY_SIMPLEX, 0.55 * esc, 1, nullptr);
+    cv::putText(quadro_, modoNome, cv::Point(quadro_.cols - sz.width - S(14), S(32)),
+                cv::FONT_HERSHEY_SIMPLEX, 0.55 * esc, cv::Scalar(120, 220, 255), 1);
 }
 
 void Game::desenharStatusMao(double t) {
+    const double esc = fatorEscala();
+    auto S = [esc](double v) { return static_cast<int>(v * esc); };
     const int W = quadro_.cols;
-    const int pw = 320, ph = 180;
-    cv::Rect r(W - pw - 12, 80, pw, ph);
+    const int pw = S(300), ph = S(165);
+    cv::Rect r(W - pw - S(12), S(72), pw, ph);
     retanguloTranslucido(quadro_, r, cv::Scalar(20, 22, 32), 0.72);
     const int x = r.x, y = r.y;
 
@@ -525,20 +595,21 @@ void Game::desenharStatusMao(double t) {
     if (teclado_) { cor = cv::Scalar(0, 200, 255); estado = "TECLADO"; }
     else if (e == HandDetector::Estado::FECHADA) { cor = cv::Scalar(0, 215, 255); estado = "MAO FECHADA"; }
     else if (e == HandDetector::Estado::ABERTA) { cor = cv::Scalar(0, 255, 120); estado = "MAO ABERTA"; }
-    else { cor = cv::Scalar(120, 120, 140); estado = "SEM MAO DETECTADA"; }
+    else { cor = cv::Scalar(120, 120, 140); estado = "SEM MAO"; }
 
-    cv::circle(quadro_, cv::Point(x + 20, y + 26), 10, cor, -1);
-    cv::putText(quadro_, estado, cv::Point(x + 42, y + 32), cv::FONT_HERSHEY_SIMPLEX, 0.7, cor, 2);
+    cv::circle(quadro_, cv::Point(x + S(18), y + S(22)), std::max(6, S(9)), cor, -1);
+    cv::putText(quadro_, estado, cv::Point(x + S(34), y + S(28)), cv::FONT_HERSHEY_SIMPLEX,
+                0.6 * esc, cor, std::max(1, S(2)));
 
     // 2) Medidor ponto/traço: duas zonas + marcador móvel.
-    const int barX = x + 16, barY = y + 52, barW = pw - 32, barH = 32;
+    const int barX = x + S(14), barY = y + S(46), barW = pw - S(28), barH = std::max(16, S(28));
     cv::rectangle(quadro_, cv::Rect(barX, barY, barW / 2, barH), cv::Scalar(0, 120, 60), -1);
     cv::rectangle(quadro_, cv::Rect(barX + barW / 2, barY, barW - barW / 2, barH),
                   cv::Scalar(140, 80, 0), -1);
-    cv::putText(quadro_, "PONTO", cv::Point(barX + 12, barY + 22), cv::FONT_HERSHEY_SIMPLEX, 0.55,
-                cv::Scalar(255, 255, 255), 2);
-    cv::putText(quadro_, "TRACO", cv::Point(barX + barW / 2 + 12, barY + 22),
-                cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(255, 255, 255), 2);
+    cv::putText(quadro_, "PONTO", cv::Point(barX + S(10), barY + S(19)), cv::FONT_HERSHEY_SIMPLEX,
+                0.5 * esc, cv::Scalar(255, 255, 255), std::max(1, S(2)));
+    cv::putText(quadro_, "TRACO", cv::Point(barX + barW / 2 + S(10), barY + S(19)),
+                cv::FONT_HERSHEY_SIMPLEX, 0.5 * esc, cv::Scalar(255, 255, 255), std::max(1, S(2)));
     cv::rectangle(quadro_, cv::Rect(barX, barY, barW, barH), cv::Scalar(255, 255, 255), 1);
 
     double durMs = 0.0;
@@ -546,15 +617,16 @@ void Game::desenharStatusMao(double t) {
     if (segurando) durMs = 1000.0 * (t - tFechouSeg_);
     const double frac = std::max(0.0, std::min(durMs / (2.0 * PONTO_MAXIMO_MS), 1.0));
     const int mx = barX + static_cast<int>(frac * barW);
-    cv::line(quadro_, cv::Point(mx, barY - 5), cv::Point(mx, barY + barH + 5),
-             cv::Scalar(255, 255, 255), 3);
+    cv::line(quadro_, cv::Point(mx, barY - S(4)), cv::Point(mx, barY + barH + S(4)),
+             cv::Scalar(255, 255, 255), std::max(2, S(3)));
 
     // 3) Rótulo grande PONTO/TRACO + duração.
     const std::string rotulo = (durMs > PONTO_MAXIMO_MS) ? "TRACO" : "PONTO";
     const cv::Scalar corRot = (durMs > PONTO_MAXIMO_MS) ? cv::Scalar(0, 180, 255) : cv::Scalar(0, 255, 120);
-    cv::putText(quadro_, rotulo, cv::Point(x + 16, barY + barH + 34), cv::FONT_HERSHEY_SIMPLEX, 0.9, corRot, 2);
+    cv::putText(quadro_, rotulo, cv::Point(x + S(14), barY + barH + S(26)),
+                cv::FONT_HERSHEY_SIMPLEX, 0.8 * esc, corRot, std::max(1, S(2)));
     cv::putText(quadro_, std::to_string(static_cast<int>(durMs)) + " ms",
-                cv::Point(x + 120, barY + barH + 34), cv::FONT_HERSHEY_SIMPLEX, 0.55,
+                cv::Point(x + S(104), barY + barH + S(26)), cv::FONT_HERSHEY_SIMPLEX, 0.5 * esc,
                 cv::Scalar(220, 220, 220), 1);
 
     // 4) Dica de status: o que fazer agora.
@@ -563,18 +635,17 @@ void Game::desenharStatusMao(double t) {
         double restante = GAP_LETRA_MS - 1000.0 * (t - tUltimoSimboloSeg_);
         if (restante < 0.0) restante = 0.0;
         char b[64];
-        std::snprintf(b, sizeof(b), "letra confirma em %.1f s", restante / 1000.0);
+        std::snprintf(b, sizeof(b), "confirma em %.1f s", restante / 1000.0);
         dica = b;
     } else if (segurando) {
-        dica = "solte para registrar o simbolo";
+        dica = "solte para registrar";
     } else if (teclado_) {
-        dica = ". ponto | - traco | espaco confirma";
+        dica = ". ponto | - traco | espaco";
     } else if (e == HandDetector::Estado::NENHUMA) {
-        dica = det_.modelosProntos() ? "aproxime a mao"
-                                     : "modelo nao carregado";
+        dica = det_.modelosProntos() ? "aproxime a mao" : "modelo nao carregado";
     } else {
-        dica = "feche rapido = ponto | segure = traco";
+        dica = "rapido = ponto | segure = traco";
     }
-    cv::putText(quadro_, dica, cv::Point(x + 16, y + ph - 22), cv::FONT_HERSHEY_SIMPLEX, 0.5,
-                cv::Scalar(200, 200, 200), 1);
+    cv::putText(quadro_, dica, cv::Point(x + S(14), y + ph - S(14)), cv::FONT_HERSHEY_SIMPLEX,
+                0.46 * esc, cv::Scalar(200, 200, 200), 1);
 }
