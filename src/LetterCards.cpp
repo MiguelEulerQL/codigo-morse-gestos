@@ -4,33 +4,52 @@
 #include <filesystem>
 #include <vector>
 
-#ifdef __linux__
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#elif defined(__linux__)
 #include <unistd.h>
 #endif
 
 #include "MorseDecoder.h"
+#include "Imagem.h"
 
 namespace fs = std::filesystem;
 
 std::string LetterCards::diretorioPadrao() {
-    std::vector<std::string> candidatos = {"assets", "../assets", "../../assets"};
-
-    // Também procura relativo ao executável.
-#ifdef __linux__
-    char buf[4096];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n > 0) {
-        buf[n] = '\0';
-        fs::path base = fs::path(buf).parent_path();
-        candidatos.push_back((base / "assets").string());
-        candidatos.push_back((base / "../assets").string());
-        candidatos.push_back((base / "../share/codigo_morse/assets").string());
+    fs::path executavel;
+    std::error_code ec;
+#ifdef _WIN32
+    std::vector<wchar_t> buf(512);
+    for (;;) {
+        const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (n == 0) break;
+        if (n < buf.size()) {
+            executavel = std::wstring(buf.data(), n);
+            break;
+        }
+        buf.resize(buf.size() * 2);
     }
+#elif defined(__APPLE__)
+    uint32_t tamanho = 0;
+    _NSGetExecutablePath(nullptr, &tamanho);
+    std::vector<char> buf(tamanho);
+    if (_NSGetExecutablePath(buf.data(), &tamanho) == 0)
+        executavel = fs::weakly_canonical(buf.data(), ec);
+#elif defined(__linux__)
+    executavel = fs::read_symlink("/proc/self/exe", ec);
 #endif
-
-    for (const auto& c : candidatos) {
-        fs::path probe = fs::path(c) / "letras" / "letra_A.png";
-        if (fs::exists(probe)) return fs::path(c).string();
+    std::vector<fs::path> candidatos;
+    if (!executavel.empty()) {
+        const auto base = executavel.parent_path();
+        candidatos = {base / "assets", base / "../assets", base / "../share/codigo_morse/assets"};
+    }
+    for (const char* dir : {"assets", "../assets", "../../assets"}) candidatos.emplace_back(dir);
+    for (const auto& dir : candidatos) {
+        if (fs::is_directory(dir / "models", ec) || fs::is_regular_file(dir / "letras/letra_A.png", ec))
+            return dir.u8string();
     }
     return "";
 }
@@ -39,7 +58,7 @@ bool LetterCards::carregar(const std::string& dirAssets) {
     dir_ = dirAssets;
     cache_.clear();
     if (dir_.empty()) return false;
-    return fs::exists(fs::path(dir_) / "letras" / "letra_A.png");
+    return fs::exists(fs::u8path(dir_) / "letras" / "letra_A.png");
 }
 
 bool LetterCards::tem() const { return !dir_.empty(); }
@@ -53,7 +72,7 @@ cv::Mat LetterCards::carta(char c) const {
 
     if (dir_.empty()) return cv::Mat();
     std::string nome = std::string("letra_") + c + ".png";
-    cv::Mat img = cv::imread((fs::path(dir_) / "letras" / nome).string(), cv::IMREAD_UNCHANGED);
+    cv::Mat img = lerPng(fs::u8path(dir_) / "letras" / nome);
     cache_[c] = img;
     return img;
 }

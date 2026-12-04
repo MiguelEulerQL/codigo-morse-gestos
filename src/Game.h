@@ -21,6 +21,8 @@ public:
         std::string video;       // caminho de um arquivo de vídeo (testes)
         std::string assetsDir;   // vazio = autodetectar
         bool semTela = false;    // headless: sem janela, salva frames em captura/
+        bool usarTeclado = false;
+        bool diagnostico = false;
         bool semSom = false;
         bool debug = false;
         int rodadas = 0;         // limita o nº de letras decodificadas (testes)
@@ -56,7 +58,9 @@ private:
 
     void desenharHud(double t);
     void desenharEnvio(double t);
-    void desenharMenu(double t);
+    void desenharMenu();
+    cv::Rect linhaMenu(int opcao) const;
+    static void mouseMenu(int evento, int x, int y, int flags, void* contexto);
     void desenharPainelLetra(char letra, int cx, int cy, double altura);
     void desenharSimbolos(const std::string& codigo, int cx, int cy, double escala, cv::Scalar cor);
     void desenharTextoCentral(const std::string& texto, cv::Scalar cor, int y, double escala, int espessura = 2);
@@ -68,6 +72,10 @@ private:
     Config cfg_;
     cv::VideoCapture cap_;
     cv::Mat quadro_;
+    int selecaoMenu_ = 1;
+    int cliqueMenu_ = 0;
+    char cartaAtual_ = 0;
+    cv::Mat cartaEscalada_;
     bool teclado_ = false;
     bool sair_ = false;
 

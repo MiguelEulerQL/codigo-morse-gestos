@@ -1,23 +1,72 @@
-name: CI
-
+name: Compilação e recursos
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: Plataforma macOS para compilar e testar
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-latest
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - ${{ inputs.macos_runner || 'macos-15-intel' }}
+          - windows-2022
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar OpenCV
-        run: sudo apt-get update && sudo apt-get install -y libopencv-dev
+      - name: OpenCV no Linux e macOS
+        if: runner.os != 'Windows'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: morse
+          create-args: >-
+            -c conda-forge
+            libopencv=4.12
+          cache-environment: true
 
-      - name: Configurar (CMake)
-        run: cmake -B build -S .
+      - name: Configurar no Linux e macOS
+        if: runner.os != 'Windows'
+        shell: bash -el {0}
+        run: cmake -S . -B build -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
 
-      - name: Compilar
-        run: cmake --build build
+      - name: Configurar no Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $arquivo = Join-Path $env:RUNNER_TEMP opencv.exe
+          Invoke-WebRequest https://github.com/opencv/opencv/releases/download/4.12.0/opencv-4.12.0-windows.exe -OutFile $arquivo
+          if ((Get-FileHash $arquivo).Hash -ne 'b753b14d880b9bc8d89d6acd3b665c040baec0211078435432fcae117db707af') { throw 'Arquivo OpenCV inesperado' }
+          7z x $arquivo "-o$env:RUNNER_TEMP" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Erro ao extrair o OpenCV' }
+          "$env:RUNNER_TEMP/opencv/build/x64/vc16/bin" >> $env:GITHUB_PATH
+          cmake -S . -B build -A x64 "-DOpenCV_DIR=$env:RUNNER_TEMP/opencv/build/x64/vc16/lib"
 
-      - name: Testar
-        run: ctest --test-dir build --output-on-failure
+      - name: Compilar e testar no Linux e macOS
+        if: runner.os != 'Windows'
+        shell: bash -el {0}
+        run: |
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+
+      - name: Compilar no Windows
+        if: runner.os == 'Windows'
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Verificar decodificador e arquivos do jogo
+        if: runner.os == 'Windows'
+        run: ctest --test-dir build -C Release --output-on-failure

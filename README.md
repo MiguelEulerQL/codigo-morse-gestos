@@ -11,10 +11,10 @@ verde, toca um som e a pontuação aumenta.
 
 ## Requisitos
 
-- OpenCV 4 ou 5 (módulos core, imgproc, dnn, videoio, imgcodecs, highgui)
+- OpenCV com suporte aos modelos ONNX incluídos (verificado em 4.13 e 5.1 no Linux). Módulos necessários: core, imgproc, dnn, videoio, imgcodecs e highgui
 - Compilador C++17 (g++, clang ou MSVC)
 - CMake 3.16+ (recomendado), ou `make` no Linux/macOS
-- Som (opcional): `aplay`, `paplay` ou `ffplay` no PATH
+- Som opcional. No Windows o jogo usa o áudio do sistema, no macOS usa `afplay` e no Linux procura `aplay`, `paplay` ou `ffplay` no PATH.
 
 ## Como compilar
 
@@ -42,16 +42,30 @@ cmake --build build
 
 ### Windows
 
-Instale o OpenCV (via vcpkg ou o instalador oficial) e o Visual Studio:
+Instale o Visual Studio 2022 com a carga **Desenvolvimento para desktop com C++**.
+Extraia o [OpenCV 4.12 para Windows x64](https://github.com/opencv/opencv/releases/tag/4.12.0).
+Ajuste a primeira linha para a pasta que contém `build` e execute no PowerShell:
 
 ```powershell
-cmake -B build -S .
+$opencv = "C:/opencv"
+$env:Path = "$opencv/build/x64/vc16/bin;$env:Path"
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DOpenCV_DIR=$opencv/build/x64/vc16/lib"
 cmake --build build --config Release
+.\build\Release\morse.exe --diagnostico
 .\build\Release\morse.exe
 ```
 
-O CMake copia a pasta `assets/` para junto do executável automaticamente, então
-o jogo encontra as imagens e os modelos sem depender do diretório de trabalho.
+O executável precisa da pasta `assets/` que a compilação coloca ao lado dele.
+Ao mover o jogo, leve essa pasta junto. As bibliotecas dinâmicas do OpenCV
+também devem estar instaladas e acessíveis à aplicação.
+
+No Linux/macOS, `./build/morse --diagnostico` verifica se os modelos ONNX
+abrem e se as imagens principais estão acessíveis, sem usar a câmera.
+Se o OpenCV da distribuição for antigo demais para importar os modelos,
+uma alternativa é instalar `libopencv=4.12` em um ambiente conda-forge
+e configurar uma nova pasta de compilação com
+`cmake -S . -B build-conda -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"` no ambiente ativo.
+O jogo também permite indicar os recursos por `--assets <diretório>`.
 
 Alternativa no Linux/macOS, com `make`:
 
@@ -67,11 +81,14 @@ make
 ./morse --pratica
 ./morse --palavra
 ./morse --livre
+./morse --teclado    # jogar sem abrir a câmera
 ./morse --no-sound
 ./morse --debug
 ```
 
 ### Menu
+
+Clique em uma opção, use o número correspondente ou navegue com `W` e `S` e confirme com `Enter`.
 
 | Tecla | Modo |
 |-------|------|
@@ -85,7 +102,7 @@ make
 
 O menu `4` mostra as estatísticas acumuladas (partidas, letras decodificadas,
 acertos, erros, precisão, melhor sequência, pontos e tempo jogado). Elas ficam
-salvas em `estatisticas.txt`, junto com o recorde em `record.txt`.
+salvas em `estatisticas.txt`, junto com o recorde em `record.txt`, na pasta de onde você iniciou o jogo. Use uma pasta com permissão de escrita.
 
 ### Controles
 
@@ -105,7 +122,7 @@ Usa o MediaPipe Hands (modelos ONNX incluídos em `assets/models/`), via
 
 1. O detector de palma localiza a mão no quadro.
 2. O estimador de pose devolve os 21 pontos da mão.
-3. Conta os dedos estendidos: 4 dedos = mão aberta; dedos dobrados = punho.
+3. Conta os dedos estendidos: 3 ou 4 dos dedos avaliados = mão aberta; dedos dobrados = punho.
 
 ## Testes
 

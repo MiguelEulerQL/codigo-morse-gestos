@@ -1,5 +1,5 @@
 // Toca os sons do jogo. Os arquivos WAV sao gerados em tempo de execucao
-// pelo WavGenerator e reproduzidos com aplay/paplay/ffplay (Linux).
+// pelo WavGenerator e reproduzidos pelo sistema ou por um player disponível.
 #pragma once
 
 #include <string>
