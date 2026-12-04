@@ -1,0 +1,12 @@
+build/
+bin/
+captura/
+tools/gerados/
+record.txt
+.toolroot/
+*.o
+
+cache/
+
+build*/
+cmake-build*/

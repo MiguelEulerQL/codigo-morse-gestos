@@ -1,0 +1,141 @@
+@startuml
+' Codigo Morse por Gestos - Diagrama de Classes (UML)
+
+skinparam classAttributeIconSize 0
+skinparam classFontSize 12
+skinparam arrowColor #444444
+skinparam classBackgroundColor #F7F7F9
+skinparam classBorderColor #30568A
+
+title Diagrama de Classes - Codigo Morse por Gestos
+
+class App {
+  +main(argc, argv): int
+}
+
+class Game {
+  -cap_: VideoCapture
+  -quadro_: Mat
+  -teclado_: bool
+  -sair_: bool
+  -pontos_: int
+  -alvo_: char
+  -palavra_: string
+  +rodar(): int
+  -executarMenu(): int
+  -executarSessao(modo): void
+  -processarGestos(info, t): void
+  -emitirPonto(): void
+  -emitirTraco(): void
+  -finalizarLetra(): void
+  -acertar(pontos, msg): void
+  -errar(msg): void
+  -desenharHud(t): void
+  -desenharMenu(t): void
+}
+
+class HandDetector {
+  -estado_: Estado
+  -votos_: int
+  -info_: Info
+  -redePalma_: Net
+  -redeMao_: Net
+  +carregarModelos(pasta): bool
+  +modelosProntos(): bool
+  +configurar(quadrosDebounce): void
+  +atualizar(quadroBGR): Info
+  +estado(): Estado
+  +temMao(): bool
+  +info(): Info
+  +desenharTracker(quadro): void
+  +desenharDebug(quadro, espelhado): void
+  -detectarPalma(bgr, box, marcos, conf): bool
+  -estimarMao(bgr, box, marcosPalma, marcosMao, conf): bool
+  -contarDedosEstendidos(marcosMao): int
+}
+
+class MorseDecoder {
+  -buffer_: vector<Simbolo>
+  +resetar(): void
+  +adicionarPonto(): void
+  +adicionarTraco(): void
+  +vazio(): bool
+  +decodificarBuffer(): char
+  +bufferTexto(): string
+  +decodificar(codigo): char
+  +codigoDe(letra): string
+  +prefixoValido(codigo): bool
+  +letraAleatoria(): char
+  +tabela(): map
+}
+
+class SoundPlayer {
+  -habilitado_: bool
+  -comando_: string
+  +tocarPonto(): void
+  +tocarTraco(): void
+  +tocarAcerto(): void
+  +tocarErro(): void
+  +tocarRecorde(): void
+  +disponivel(): bool
+}
+
+class WavGenerator {
+  +gerarTom(caminho, freq, ms, volume, quadrado): bool
+  +gerarMelodia(caminho, notas, volume): bool
+}
+
+class RecordManager {
+  -caminho_: string
+  -recorde_: int
+  +carregar(): bool
+  +salvar(recorde): bool
+  +recorde(): int
+  +arquivoExiste(): bool
+  +caminhoArquivo(): string
+}
+
+class LetterCards {
+  -dir_: string
+  -cache_: map<char, Mat>
+  +carregar(dir): bool
+  +tem(): bool
+  +carta(letra): Mat
+  +codigo(letra): string
+  +diretorioPadrao(): string
+}
+
+class CoinRain {
+  -moedas_: vector<Moeda>
+  +carregar(caminho): bool
+  +tem(): bool
+  +explodir(origem, qtd): void
+  +atualizar(dt): void
+  +desenhar(quadro): void
+  +ativa(): bool
+}
+
+App --> Game : cria e executa
+
+Game *--> HandDetector : deteccao da mao
+Game *--> MorseDecoder : decodificacao
+Game *--> SoundPlayer : sons
+Game *--> RecordManager : recorde
+Game *--> LetterCards : cartas
+Game *--> CoinRain : efeito de acerto
+
+SoundPlayer ..> WavGenerator : usa (gera os WAV)
+
+note right of HandDetector
+  MediaPipe Hands (modelos ONNX via cv::dnn):
+  detector de palma + 21 pontos da mao.
+  4 dedos estendidos = mao aberta;
+  dedos dobrados = punho fechado.
+end note
+
+note right of MorseDecoder
+  Tabela Morse A-Z e 0-9.
+  Sequencia ".-" -> 'A', etc.
+end note
+
+@enduml
