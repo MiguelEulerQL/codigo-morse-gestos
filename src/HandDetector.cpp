@@ -245,22 +245,17 @@ HandDetector::Info HandDetector::atualizar(const cv::Mat& quadroBGR) {
 
     cv::Rect box;
     std::vector<cv::Point2f> marcosPalma;
-    float confPalma = 0.0f;
-    if (!detectarPalma(quadroBGR, box, marcosPalma, confPalma)) {
-        info_.detectou = false;
-        if (estado_ != Estado::NENHUMA) {
-            if (++votos_ >= quadrosDebounce_ * 2) { estado_ = Estado::NENHUMA; votos_ = 0; }
-        }
-        info_.estado = estado_;
+    float confPalma = 0.0f, confMao = 0.0f;
+    std::vector<cv::Point2f> marcosMao;
+    if (!detectarPalma(quadroBGR, box, marcosPalma, confPalma) ||
+        !estimarMao(quadroBGR, box, marcosPalma, marcosMao, confMao)) {
+        // Uma pose ausente não equivale a abrir o punho para emitir um sinal.
+        estado_ = Estado::NENHUMA;
+        votos_ = 0;
         return info_;
     }
-    std::vector<cv::Point2f> marcosMao;
-    float confMao = 0.0f;
-    Estado candidato = Estado::ABERTA;
-    if (estimarMao(quadroBGR, box, marcosPalma, marcosMao, confMao)) {
-        const int dedos = contarDedosEstendidos(marcosMao);
-        candidato = (dedos >= 3) ? Estado::ABERTA : Estado::FECHADA;
-    }
+    const int dedos = contarDedosEstendidos(marcosMao);
+    const Estado candidato = dedos >= 3 ? Estado::ABERTA : Estado::FECHADA;
 
     // Caixa da mão = palma alargada (~2.6x), em coordenadas originais.
     const int cx = box.x + box.width / 2;
@@ -287,11 +282,10 @@ HandDetector::Info HandDetector::atualizar(const cv::Mat& quadroBGR) {
 
 void HandDetector::desenharDebug(cv::Mat& quadro, bool espelhado) const {
     if (!info_.detectou) return;
-    desenharTracker(quadro);
     char txt[128];
     std::snprintf(txt, sizeof(txt), "MediaPipe conf=%.2f %s", info_.confianca,
                   espelhado ? "espelho" : "");
-    cv::putText(quadro, txt, cv::Point(10, 24), cv::FONT_HERSHEY_SIMPLEX, 0.55,
+    cv::putText(quadro, txt, cv::Point(10, quadro.rows - 30), cv::FONT_HERSHEY_SIMPLEX, 0.55,
                 cv::Scalar(255, 255, 255), 1);
 }
 

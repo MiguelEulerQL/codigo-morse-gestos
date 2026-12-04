@@ -46,15 +46,18 @@ void CoinRain::atualizar(double dt) {
 }
 
 void CoinRain::desenhar(cv::Mat& quadro) {
-    if (!tem_) return;
+    if (!tem_ || moedas_.empty()) return;
+    const int lado = std::max(12, static_cast<int>(std::min(quadro.rows / 720.0, quadro.cols / 960.0) * 48));
+    if (sprite_.rows != lado) cv::resize(img_, sprite_, {lado, lado}, 0, 0, cv::INTER_AREA);
     for (const auto& m : moedas_) {
         cv::Mat rot;
-        cv::Point2f centro(m.pos.x, m.pos.y);
-        cv::Mat rotMat = cv::getRotationMatrix2D(cv::Point2f(img_.cols / 2.0f, img_.rows / 2.0f),
+        cv::Mat rotMat = cv::getRotationMatrix2D(cv::Point2f(sprite_.cols / 2.0f, sprite_.rows / 2.0f),
                                                  m.angulo * 180.0 / 3.14159, m.escala);
-        cv::warpAffine(img_, rot, rotMat, cv::Size(img_.cols, img_.rows),
+        cv::warpAffine(sprite_, rot, rotMat, sprite_.size(),
                        cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0, 0));
         sobrepor(quadro, rot, static_cast<int>(m.pos.x - rot.cols / 2.0),
                  static_cast<int>(m.pos.y - rot.rows / 2.0));
     }
 }
+
+void CoinRain::limpar() { moedas_.clear(); }

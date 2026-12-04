@@ -12,6 +12,7 @@ public:
     // Solta "quantidade" moedas a partir de "origem".
     void explodir(const cv::Point& origem, int quantidade = 12);
 
+    void limpar();
     void atualizar(double dt);
     void desenhar(cv::Mat& quadro);
     bool ativa() const;
@@ -24,6 +25,6 @@ private:
         double escala = 1.0;
     };
     std::vector<Moeda> moedas_;
-    cv::Mat img_;
+    cv::Mat img_, sprite_;
     bool tem_ = false;
 };

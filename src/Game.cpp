@@ -87,7 +87,6 @@ int Game::rodar() {
     rec_.carregar();
     stats_.carregar();
 
-
     // Valida a configuração antes de abrir qualquer coisa.
     if (cfg_.semTela && cfg_.modo == 0) {
         std::cerr << "[MORSE] --headless precisa de um modo "
@@ -243,11 +242,13 @@ void Game::executarSessao(Modo modo) {
     tUltimoSimboloSeg_ = tUltimaLetraSeg_ = agoraSeg();
     verdeAte_ = vermelhoAte_ = recordeAte_ = 0.0;
     mensagemFlash_.clear();
+    moedas_.limpar();
     simboloEnviadoAte_ = letraConfirmadaAte_ = 0;
     cardCx_ = cardCy_ = 0;
     quadroNum_ = 0;
     tSessaoInicioSeg_ = agoraSeg();
     melhorSequenciaSessao_ = 0;
+    double ultimoQuadro = tSessaoInicioSeg_;
 
     if (modo_ == Modo::PRATICA) proximoAlvo();
     if (modo_ == Modo::PALAVRA) { palavra_ = novaPalavra(); indicePalavra_ = 0; }
@@ -266,9 +267,11 @@ void Game::executarSessao(Modo modo) {
         HandDetector::Info inf;
         if (!teclado_) inf = det_.atualizar(quadro_);
         processarGestos(inf, t);
-        if (!teclado_ && !cfg_.debug) det_.desenharTracker(quadro_);
-        if (cfg_.debug) det_.desenharDebug(quadro_, true);
+        if (!teclado_) det_.desenharTracker(quadro_);
+        moedas_.atualizar(t - ultimoQuadro);
+        ultimoQuadro = t;
         desenharHud(t);
+        if (cfg_.debug) det_.desenharDebug(quadro_, true);
 
         if (cfg_.debug && !teclado_ && quadroNum_ % 10 == 0) {
             std::cout << "[DEBUG] estado=" << static_cast<int>(inf.estado)
@@ -470,24 +473,30 @@ void Game::desenharHud(double t) {
                                ? alvo_
                                : (indicePalavra_ < palavra_.size() ? palavra_[indicePalavra_] : 'A');
         cardCx_ = static_cast<int>(W * 0.30);
-        cardCy_ = static_cast<int>(H * 0.47);
+        cardCy_ = static_cast<int>(H * 0.43);
         const double altura = std::min(H * 0.42, W * 0.43);
         desenharPainelLetra(letra, cardCx_, cardCy_, altura);
 
         const int baseY = cardCy_ + static_cast<int>(altura / 2);
-        desenharSimbolos(cartas_.codigo(letra), cardCx_, baseY + S(28), 1.5 * esc,
-                         cv::Scalar(80, 220, 255));
-        if (!dec_.vazio()) {
-            cv::Scalar corBuf = MorseDecoder::prefixoValido(dec_.bufferTexto())
-                                    ? cv::Scalar(0, 255, 120)
-                                    : cv::Scalar(0, 60, 255);
-            desenharSimbolos(dec_.bufferTexto(), cardCx_, baseY + S(66), 1.3 * esc, corBuf);
+        const std::string buffer = dec_.bufferTexto();
+        const int xCarta = cardCx_ - static_cast<int>(altura * 0.4);
+        textoLegivel(quadro_, "LETRA ALVO", {xCarta, cardCy_ - static_cast<int>(altura / 2) - S(14)},
+                     cv::FONT_HERSHEY_SIMPLEX, 0.62 * esc, cv::Scalar(240, 235, 220), 1);
+        textoLegivel(quadro_, "SEU SINAL", {xCarta, baseY + S(32)},
+                     cv::FONT_HERSHEY_SIMPLEX, 0.62 * esc, cv::Scalar(240, 235, 220), 1);
+        if (buffer.empty()) {
+            textoLegivel(quadro_, "Aguardando...", {xCarta, baseY + S(66)},
+                         cv::FONT_HERSHEY_SIMPLEX, 0.65 * esc, cv::Scalar(210, 210, 210), 1);
+        } else {
+            const cv::Scalar cor = MorseDecoder::prefixoValido(buffer)
+                                       ? cv::Scalar(0, 255, 120) : cv::Scalar(0, 80, 255);
+            desenharSimbolos(buffer, cardCx_, baseY + S(60), 0.85 * esc, cor);
         }
 
         if (modo_ == Modo::PALAVRA) {
             desenharTextoCentral("palavra: " + palavra_.substr(0, indicePalavra_) +
                                      " [" + palavra_.substr(indicePalavra_) + "]",
-                                 cv::Scalar(255, 255, 255), H - S(64), 0.85 * esc);
+                                 cv::Scalar(255, 255, 255), H - S(78), 0.85 * esc);
         }
     } else if (modo_ == Modo::LIVRE) {
         desenharTextoCentral("RADIO MORSE - envie qualquer letra",
@@ -500,9 +509,9 @@ void Game::desenharHud(double t) {
         desenharSimbolos(dec_.bufferTexto(), W / 2, H / 2 + S(112), 1.5 * esc, cv::Scalar(0, 255, 120));
     }
 
+    moedas_.desenhar(quadro_);
     desenharEnvio(t);
     desenharStatusMao(t);
-
 
 
     if (t < verdeAte_) {
@@ -520,14 +529,11 @@ void Game::desenharHud(double t) {
                       static_cast<int>(H * 0.78), 0.9 * esc);
     }
     if (t < recordeAte_) {
-        desenharFaixa("NOVO RECORDE!", cv::Scalar(0, 255, 255), static_cast<int>(H * 0.30), 1.15 * esc);
+        desenharFaixa("NOVO RECORDE!", cv::Scalar(0, 255, 255), static_cast<int>(H * 0.32), 0.85 * esc);
     }
 
-    moedas_.atualizar(1.0 / 30.0);
-    moedas_.desenhar(quadro_);
 
-    desenharTextoCentral(teclado_ ? "ESC menu | . ponto | - traco | espaco confirma | q sair"
-                                  : "ESC menu | q sair",
+    desenharTextoCentral(cfg_.modo == 0 ? "ESC menu  |  Q sair" : "ESC ou Q para sair",
                          cv::Scalar(150, 150, 160), H - S(16), 0.5 * esc, 1);
 }
 
@@ -553,7 +559,7 @@ void Game::desenharEnvio(double t) {
     }
 
     // Barra que drena até a confirmação da letra.
-    if (!dec_.vazio()) {
+    if (!dec_.vazio() && (teclado_ || (det_.temMao() && det_.estado() == HandDetector::Estado::ABERTA))) {
         const double restante = GAP_LETRA_MS - 1000.0 * (t - tUltimoSimboloSeg_);
         const double frac = std::max(0.0, std::min(restante / GAP_LETRA_MS, 1.0));
         const int bw = static_cast<int>(0.30 * W);
@@ -768,7 +774,7 @@ void Game::desenharStatusMao(double t) {
 
     // 4) Dica de status: o que fazer agora.
     std::string dica;
-    if (!dec_.vazio() && (e == HandDetector::Estado::ABERTA || teclado_)) {
+    if (!dec_.vazio() && e == HandDetector::Estado::ABERTA) {
         double restante = GAP_LETRA_MS - 1000.0 * (t - tUltimoSimboloSeg_);
         if (restante < 0.0) restante = 0.0;
         char b[64];
@@ -776,7 +782,6 @@ void Game::desenharStatusMao(double t) {
         dica = b;
     } else if (segurando) {
         dica = "solte para registrar";
-
     } else if (e == HandDetector::Estado::NENHUMA) {
         dica = det_.modelosProntos() ? "aproxime a mao" : "modelo nao carregado";
     } else {
