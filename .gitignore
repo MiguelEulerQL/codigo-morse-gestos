@@ -3,6 +3,7 @@ bin/
 captura/
 tools/gerados/
 record.txt
+estatisticas.txt
 .toolroot/
 *.o
 

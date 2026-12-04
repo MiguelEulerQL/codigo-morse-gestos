@@ -1,4 +1,4 @@
-// Codigo Morse + VacaLouca
+// Codigo Morse por Gestos
 // Decodificador Morse: converte pontos/tracos em letras (puro C++, sem OpenCV).
 #pragma once
 

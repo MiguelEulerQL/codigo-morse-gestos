@@ -20,6 +20,7 @@ add_executable(morse
     src/RecordManager.cpp
     src/LetterCards.cpp
     src/CoinRain.cpp
+    src/Estatisticas.cpp
 )
 target_include_directories(morse PRIVATE src)
 target_link_libraries(morse PRIVATE ${OpenCV_LIBS})
@@ -36,6 +37,7 @@ add_executable(teste_decoder
     tests/teste_decoder.cpp
     src/MorseDecoder.cpp
     src/WavGenerator.cpp
+    src/Estatisticas.cpp
 )
 target_include_directories(teste_decoder PRIVATE src)
 

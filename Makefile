@@ -30,7 +30,7 @@ build/teste_decoder.o: tests/teste_decoder.cpp | build
 bin/morse: $(OBJ) | bin
 	$(CXX) $(CXXFLAGS) $^ $(CV_LIBS) $(LDFLAGS) -o $@
 
-bin/teste_decoder: build/MorseDecoder.o build/WavGenerator.o build/teste_decoder.o | bin
+bin/teste_decoder: build/MorseDecoder.o build/WavGenerator.o build/Estatisticas.o build/teste_decoder.o | bin
 	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
 
 build:

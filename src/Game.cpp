@@ -28,6 +28,15 @@ const int NUM_PALAVRAS = static_cast<int>(sizeof(PALAVRAS) / sizeof(PALAVRAS[0])
 cv::Scalar fade(cv::Scalar c, double a) {
     return cv::Scalar(c[0] * a, c[1] * a, c[2] * a);
 }
+
+// Desenha texto com contorno escuro e antialias, para ler bem sobre o vídeo.
+void textoLegivel(cv::Mat& img, const std::string& txt, cv::Point p,
+                  int fonte, double escala, cv::Scalar cor, int espessura) {
+    if (txt.empty() || img.empty()) return;
+    const int contorno = espessura + std::max(2, static_cast<int>(2.0 * escala));
+    cv::putText(img, txt, p, fonte, escala, cv::Scalar(8, 8, 14), contorno, cv::LINE_AA);
+    cv::putText(img, txt, p, fonte, escala, cor, espessura, cv::LINE_AA);
+}
 }  // namespace
 
 Game::Game(const Config& cfg) : cfg_(cfg) {
@@ -76,6 +85,7 @@ void Game::sincronizar(double inicioLoop) {
 
 int Game::rodar() {
     rec_.carregar();
+    stats_.carregar();
     som_ = SoundPlayer(!cfg_.semSom);
 
     // Valida a configuração antes de abrir qualquer coisa.
@@ -118,6 +128,7 @@ int Game::rodar() {
     while (!sair_) {
         int sel = executarMenu();
         if (sel < 0) break;
+        if (sel == 4) { executarEstatisticas(); continue; }
         if (sel >= 1 && sel <= 3) executarSessao(static_cast<Modo>(sel));
     }
     log("record final: " + std::to_string(rec_.recorde()) + " (arquivo " +
@@ -137,12 +148,67 @@ int Game::executarMenu() {
         if (!cfg_.semTela) cv::imshow(JANELA, quadro_);
         int k = cv::waitKey(cfg_.semTela ? 1 : 30) & 0xFF;
         sincronizar(inicioLoop);
-        if (k == 27 || k == 'q' || k == '4') return -1;
+        if (k == 27 || k == 'q' || k == '5') return -1;
         if (k == '1') return 1;
         if (k == '2') return 2;
         if (k == '3') return 3;
+        if (k == '4') return 4;
     }
     return -1;
+}
+
+void Game::executarEstatisticas() {
+    while (!sair_) {
+        if (!obterQuadro() || quadro_.empty()) {
+            quadro_ = cv::Mat(540, 960, CV_8UC3, cv::Scalar(24, 26, 38));
+        } else {
+            cv::flip(quadro_, quadro_, 1);  // espelho
+        }
+
+        const double esc = fatorEscala();
+        auto S = [esc](double v) { return static_cast<int>(v * esc); };
+        retanguloTranslucido(quadro_, cv::Rect(0, 0, quadro_.cols, quadro_.rows),
+                             cv::Scalar(24, 26, 38), 0.78);
+
+        desenharTextoCentral("E S T A T I S T I C A S", cv::Scalar(120, 220, 255),
+                             S(80), 1.3 * esc, std::max(2, S(3)));
+
+        const int x0 = quadro_.cols / 2 - S(270);
+        int y = S(180);
+        const int passo = S(52);
+        auto linha = [&](const std::string& chave, const std::string& valor,
+                         const cv::Scalar& corValor) {
+            textoLegivel(quadro_, chave, cv::Point(x0, y), cv::FONT_HERSHEY_SIMPLEX,
+                         0.62 * esc, cv::Scalar(170, 170, 190), std::max(1, S(2)));
+            const cv::Size sz = cv::getTextSize(valor, cv::FONT_HERSHEY_SIMPLEX,
+                                                0.62 * esc, std::max(1, S(2)), nullptr);
+            textoLegivel(quadro_, valor, cv::Point(quadro_.cols - x0 - sz.width, y),
+                         cv::FONT_HERSHEY_SIMPLEX, 0.62 * esc, corValor, std::max(1, S(2)));
+            y += passo;
+        };
+
+        char b[64];
+        linha("Partidas:", std::to_string(stats_.partidas), cv::Scalar(255, 255, 255));
+        linha("Letras decodificadas:", std::to_string(stats_.letras), cv::Scalar(255, 255, 255));
+        linha("Acertos:", std::to_string(stats_.acertos), cv::Scalar(0, 255, 120));
+        linha("Erros:", std::to_string(stats_.erros), cv::Scalar(0, 120, 255));
+        std::snprintf(b, sizeof(b), "%.1f%%", stats_.precisao());
+        linha("Precisao:", b, cv::Scalar(80, 220, 255));
+        linha("Melhor sequencia:", std::to_string(stats_.melhorSequencia),
+              cv::Scalar(255, 230, 120));
+        linha("Pontos totais:", std::to_string(stats_.pontosTotais), cv::Scalar(255, 255, 255));
+        const int seg = static_cast<int>(stats_.tempoSeg);
+        std::snprintf(b, sizeof(b), "%dmin %ds", seg / 60, seg % 60);
+        linha("Tempo jogado:", b, cv::Scalar(255, 255, 255));
+        linha("Recorde:", std::to_string(rec_.recorde()), cv::Scalar(255, 230, 120));
+
+        desenharTextoCentral("ESC para voltar", cv::Scalar(200, 200, 200),
+                             quadro_.rows - S(26), 0.55 * esc, 1);
+
+        if (!cfg_.semTela) cv::imshow(JANELA, quadro_);
+        int k = cv::waitKey(cfg_.semTela ? 1 : 30) & 0xFF;
+        if (k == 27 || k == 'q') break;
+    }
 }
 
 void Game::executarSessao(Modo modo) {
@@ -156,6 +222,8 @@ void Game::executarSessao(Modo modo) {
     verdeAte_ = vermelhoAte_ = recordeAte_ = 0.0;
     mensagemFlash_.clear();
     quadroNum_ = 0;
+    tSessaoInicioSeg_ = agoraSeg();
+    melhorSequenciaSessao_ = 0;
 
     if (modo_ == Modo::PRATICA) proximoAlvo();
     if (modo_ == Modo::PALAVRA) { palavra_ = novaPalavra(); indicePalavra_ = 0; }
@@ -207,6 +275,16 @@ void Game::executarSessao(Modo modo) {
             break;
         }
     }
+
+    // Atualiza e salva as estatisticas.
+    stats_.partidas++;
+    stats_.letras += letrasDecodificadas_;
+    stats_.acertos += acertos_;
+    stats_.erros += erros_;
+    stats_.melhorSequencia = std::max(stats_.melhorSequencia, melhorSequenciaSessao_);
+    stats_.pontosTotais += pontos_;
+    stats_.tempoSeg += agoraSeg() - tSessaoInicioSeg_;
+    stats_.salvar();
 
     std::cout << "[MORSE] fim da sessao: pontos=" << pontos_
               << " acertos=" << acertos_ << " erros=" << erros_
@@ -317,6 +395,7 @@ void Game::acertar(int pontos, const std::string& msg) {
     pontos_ += pontos;
     ++acertos_;
     ++sequencia_;
+    melhorSequenciaSessao_ = std::max(melhorSequenciaSessao_, sequencia_);
     const double t = agoraSeg();
     verdeAte_ = t + 0.9;
     som_.tocarAcerto();
@@ -436,7 +515,7 @@ void Game::desenharEnvio(double t) {
         const double a = std::max(0.0, std::min((letraConfirmadaAte_ - t) / 0.9, 1.0));
         const std::string s(1, letraConfirmada_);
         const cv::Size sz = cv::getTextSize(s, cv::FONT_HERSHEY_SIMPLEX, 2.0 * esc, 3, nullptr);
-        cv::putText(quadro_, s, cv::Point((W - sz.width) / 2, flashY + sz.height / 2),
+        textoLegivel(quadro_, s, cv::Point((W - sz.width) / 2, flashY + sz.height / 2),
                     cv::FONT_HERSHEY_SIMPLEX, 2.0 * esc, fade(cv::Scalar(80, 220, 255), a),
                     std::max(2, S(3)));
     } else if (t < simboloEnviadoAte_ && simboloEnviado_ != '\0') {
@@ -476,12 +555,13 @@ void Game::desenharMenu(double) {
         {"1", "Praticar letra"},
         {"2", "Soletrar palavra"},
         {"3", "Radio Morse (livre)"},
-        {"4", "Sair"},
+        {"4", "Estatisticas"},
+        {"5", "Sair"},
     };
     for (const auto& o : opcoes) {
         const std::string linha = std::string(o.tecla) + " - " + o.texto;
         const cv::Size sz = cv::getTextSize(linha, cv::FONT_HERSHEY_SIMPLEX, 0.7 * esc, S(2), nullptr);
-        cv::putText(quadro_, linha, cv::Point((W - sz.width) / 2, y),
+        textoLegivel(quadro_, linha, cv::Point((W - sz.width) / 2, y),
                     cv::FONT_HERSHEY_SIMPLEX, 0.7 * esc, cv::Scalar(255, 255, 255), std::max(1, S(2)));
         y += S(42);
     }
@@ -510,9 +590,9 @@ void Game::desenharPainelLetra(char letra, int cx, int cy, double altura) {
     retanguloTranslucido(quadro_, r, cv::Scalar(18, 22, 40), 0.55);
     cv::rectangle(quadro_, r, cv::Scalar(80, 200, 255), 3);
     const double f = altura / 120.0;
-    cv::putText(quadro_, std::string(1, letra), cv::Point(cx - 30, cy + 30),
+    textoLegivel(quadro_, std::string(1, letra), cv::Point(cx - 30, cy + 30),
                 cv::FONT_HERSHEY_SIMPLEX, 2.4 * f, cv::Scalar(255, 255, 255), 4);
-    cv::putText(quadro_, cartas_.codigo(letra), cv::Point(cx - 30, cy + 60),
+    textoLegivel(quadro_, cartas_.codigo(letra), cv::Point(cx - 30, cy + 60),
                 cv::FONT_HERSHEY_SIMPLEX, 0.9 * f, cv::Scalar(80, 220, 255), 2);
 }
 
@@ -540,7 +620,7 @@ void Game::desenharSimbolos(const std::string& codigo, int cx, int cy, double es
 void Game::desenharTextoCentral(const std::string& texto, cv::Scalar cor, int y, double escala, int espessura) {
     if (texto.empty()) return;
     const cv::Size sz = cv::getTextSize(texto, cv::FONT_HERSHEY_SIMPLEX, escala, espessura, nullptr);
-    cv::putText(quadro_, texto, cv::Point((quadro_.cols - sz.width) / 2, y),
+    textoLegivel(quadro_, texto, cv::Point((quadro_.cols - sz.width) / 2, y),
                 cv::FONT_HERSHEY_SIMPLEX, escala, cor, espessura);
 }
 
@@ -554,7 +634,7 @@ void Game::desenharFaixa(const std::string& texto, cv::Scalar cor, int y, double
     int w = sz.width + 2 * padX, h = sz.height + 2 * padY;
     cv::Rect r(cx, y - h / 2, w, h);
     retanguloTranslucido(quadro_, r, cv::Scalar(20, 20, 28), 0.55);
-    cv::putText(quadro_, texto, cv::Point(cx + padX, y + sz.height / 2 - padY / 3),
+    textoLegivel(quadro_, texto, cv::Point(cx + padX, y + sz.height / 2 - padY / 3),
                 cv::FONT_HERSHEY_SIMPLEX, escala, cor, th);
 }
 
@@ -572,10 +652,10 @@ void Game::desenharFaixaSuperior() {
 
     char buf[128];
     std::snprintf(buf, sizeof(buf), "PONTOS: %d   RECORD: %d", pontos_, rec_.recorde());
-    cv::putText(quadro_, buf, cv::Point(S(14), S(32)), cv::FONT_HERSHEY_SIMPLEX, 0.6 * esc,
+    textoLegivel(quadro_, buf, cv::Point(S(14), S(32)), cv::FONT_HERSHEY_SIMPLEX, 0.6 * esc,
                 cv::Scalar(255, 255, 255), std::max(1, S(2)));
     const cv::Size sz = cv::getTextSize(modoNome, cv::FONT_HERSHEY_SIMPLEX, 0.55 * esc, 1, nullptr);
-    cv::putText(quadro_, modoNome, cv::Point(quadro_.cols - sz.width - S(14), S(32)),
+    textoLegivel(quadro_, modoNome, cv::Point(quadro_.cols - sz.width - S(14), S(32)),
                 cv::FONT_HERSHEY_SIMPLEX, 0.55 * esc, cv::Scalar(120, 220, 255), 1);
 }
 
@@ -598,7 +678,7 @@ void Game::desenharStatusMao(double t) {
     else { cor = cv::Scalar(120, 120, 140); estado = "SEM MAO"; }
 
     cv::circle(quadro_, cv::Point(x + S(18), y + S(22)), std::max(6, S(9)), cor, -1);
-    cv::putText(quadro_, estado, cv::Point(x + S(34), y + S(28)), cv::FONT_HERSHEY_SIMPLEX,
+    textoLegivel(quadro_, estado, cv::Point(x + S(34), y + S(28)), cv::FONT_HERSHEY_SIMPLEX,
                 0.6 * esc, cor, std::max(1, S(2)));
 
     // 2) Medidor ponto/traço: duas zonas + marcador móvel.
@@ -606,9 +686,9 @@ void Game::desenharStatusMao(double t) {
     cv::rectangle(quadro_, cv::Rect(barX, barY, barW / 2, barH), cv::Scalar(0, 120, 60), -1);
     cv::rectangle(quadro_, cv::Rect(barX + barW / 2, barY, barW - barW / 2, barH),
                   cv::Scalar(140, 80, 0), -1);
-    cv::putText(quadro_, "PONTO", cv::Point(barX + S(10), barY + S(19)), cv::FONT_HERSHEY_SIMPLEX,
+    textoLegivel(quadro_, "PONTO", cv::Point(barX + S(10), barY + S(19)), cv::FONT_HERSHEY_SIMPLEX,
                 0.5 * esc, cv::Scalar(255, 255, 255), std::max(1, S(2)));
-    cv::putText(quadro_, "TRACO", cv::Point(barX + barW / 2 + S(10), barY + S(19)),
+    textoLegivel(quadro_, "TRACO", cv::Point(barX + barW / 2 + S(10), barY + S(19)),
                 cv::FONT_HERSHEY_SIMPLEX, 0.5 * esc, cv::Scalar(255, 255, 255), std::max(1, S(2)));
     cv::rectangle(quadro_, cv::Rect(barX, barY, barW, barH), cv::Scalar(255, 255, 255), 1);
 
@@ -623,9 +703,9 @@ void Game::desenharStatusMao(double t) {
     // 3) Rótulo grande PONTO/TRACO + duração.
     const std::string rotulo = (durMs > PONTO_MAXIMO_MS) ? "TRACO" : "PONTO";
     const cv::Scalar corRot = (durMs > PONTO_MAXIMO_MS) ? cv::Scalar(0, 180, 255) : cv::Scalar(0, 255, 120);
-    cv::putText(quadro_, rotulo, cv::Point(x + S(14), barY + barH + S(26)),
+    textoLegivel(quadro_, rotulo, cv::Point(x + S(14), barY + barH + S(26)),
                 cv::FONT_HERSHEY_SIMPLEX, 0.8 * esc, corRot, std::max(1, S(2)));
-    cv::putText(quadro_, std::to_string(static_cast<int>(durMs)) + " ms",
+    textoLegivel(quadro_, std::to_string(static_cast<int>(durMs)) + " ms",
                 cv::Point(x + S(104), barY + barH + S(26)), cv::FONT_HERSHEY_SIMPLEX, 0.5 * esc,
                 cv::Scalar(220, 220, 220), 1);
 
@@ -646,6 +726,6 @@ void Game::desenharStatusMao(double t) {
     } else {
         dica = "rapido = ponto | segure = traco";
     }
-    cv::putText(quadro_, dica, cv::Point(x + S(14), y + ph - S(14)), cv::FONT_HERSHEY_SIMPLEX,
+    textoLegivel(quadro_, dica, cv::Point(x + S(14), y + ph - S(14)), cv::FONT_HERSHEY_SIMPLEX,
                 0.46 * esc, cv::Scalar(200, 200, 200), 1);
 }

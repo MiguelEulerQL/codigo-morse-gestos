@@ -7,6 +7,7 @@
 #include <string>
 
 #include "CoinRain.h"
+#include "Estatisticas.h"
 #include "HandDetector.h"
 #include "LetterCards.h"
 #include "MorseDecoder.h"
@@ -41,6 +42,7 @@ private:
     bool obterQuadro();
     void sincronizar(double inicioLoop);
     int executarMenu();
+    void executarEstatisticas();
     void executarSessao(Modo modo);
     void processarGestos(const HandDetector::Info& inf, double t);
 
@@ -73,6 +75,7 @@ private:
     MorseDecoder dec_;
     SoundPlayer som_;
     RecordManager rec_;
+    Estatisticas stats_;
     LetterCards cartas_;
     CoinRain moedas_;
     cv::Mat check_;
@@ -101,6 +104,8 @@ private:
 
     int cardCx_ = 0, cardCy_ = 0;
     int letrasDecodificadas_ = 0;
+    int melhorSequenciaSessao_ = 0;
+    double tSessaoInicioSeg_ = 0.0;
     long quadroNum_ = 0;
 
     static const char* JANELA;

@@ -115,12 +115,27 @@ class CoinRain {
   +ativa(): bool
 }
 
+class Estatisticas {
+  -caminho_: string
+  +partidas: int
+  +letras: int
+  +acertos: int
+  +erros: int
+  +melhorSequencia: int
+  +pontosTotais: int
+  +tempoSeg: double
+  +carregar(): bool
+  +salvar(): bool
+  +precisao(): double
+}
+
 App --> Game : cria e executa
 
 Game *--> HandDetector : deteccao da mao
 Game *--> MorseDecoder : decodificacao
 Game *--> SoundPlayer : sons
 Game *--> RecordManager : recorde
+Game *--> Estatisticas : estatisticas
 Game *--> LetterCards : cartas
 Game *--> CoinRain : efeito de acerto
 

@@ -78,7 +78,14 @@ make
 | `1` | Praticar letra |
 | `2` | Soletrar palavra |
 | `3` | Rádio Morse (livre) |
-| `4` / `ESC` | Sair |
+| `4` | Estatísticas |
+| `5` / `ESC` | Sair |
+
+### Estatísticas
+
+O menu `4` mostra as estatísticas acumuladas (partidas, letras decodificadas,
+acertos, erros, precisão, melhor sequência, pontos e tempo jogado). Elas ficam
+salvas em `estatisticas.txt`, junto com o recorde em `record.txt`.
 
 ### Controles
 
