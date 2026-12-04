@@ -4,6 +4,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: Plataforma macOS para compilar e testar
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-latest
 
 permissions:
   contents: read
@@ -13,13 +21,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-2022]
+        os:
+          - ubuntu-24.04
+          - ${{ inputs.macos_runner || 'macos-15-intel' }}
+          - windows-2022
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: OpenCV no Linux
-        if: runner.os == 'Linux'
+      - name: OpenCV no Linux e macOS
+        if: runner.os != 'Windows'
         uses: mamba-org/setup-micromamba@v2
         with:
           environment-name: morse
@@ -28,16 +39,10 @@ jobs:
             libopencv=4.12
           cache-environment: true
 
-      - name: Configurar no Linux
-        if: runner.os == 'Linux'
+      - name: Configurar no Linux e macOS
+        if: runner.os != 'Windows'
         shell: bash -el {0}
         run: cmake -S . -B build -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
-
-      - name: Configurar no macOS
-        if: runner.os == 'macOS'
-        run: |
-          brew list opencv >/dev/null 2>&1 || brew install opencv
-          cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix opencv)"
 
       - name: Configurar no Windows
         if: runner.os == 'Windows'
@@ -51,17 +56,17 @@ jobs:
           "$env:RUNNER_TEMP/opencv/build/x64/vc16/bin" >> $env:GITHUB_PATH
           cmake -S . -B build -A x64 "-DOpenCV_DIR=$env:RUNNER_TEMP/opencv/build/x64/vc16/lib"
 
-      - name: Compilar e testar no Linux
-        if: runner.os == 'Linux'
+      - name: Compilar e testar no Linux e macOS
+        if: runner.os != 'Windows'
         shell: bash -el {0}
         run: |
           cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure
 
-      - name: Compilar no macOS e Windows
-        if: runner.os != 'Linux'
+      - name: Compilar no Windows
+        if: runner.os == 'Windows'
         run: cmake --build build --config Release --parallel 2
 
       - name: Verificar decodificador e arquivos do jogo
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         run: ctest --test-dir build -C Release --output-on-failure
