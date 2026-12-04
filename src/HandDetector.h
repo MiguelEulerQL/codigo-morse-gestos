@@ -25,7 +25,7 @@ public:
 
     // Carrega os modelos ONNX (palma + pose da mão) a partir do diretório de
     // assets. Retorna true se ambos carregaram.
-    bool carregarModelos(const std::string& pastaAssets = "");
+    bool carregarModelos(const std::string& pastaAssets = "assets");
     bool modelosProntos() const;
 
     void configurar(int quadrosDebounce = 4);

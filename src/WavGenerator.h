@@ -2,6 +2,7 @@
 // sem depender de bibliotecas externas. Usado pelo SoundPlayer.
 #pragma once
 
+#include <iosfwd>
 #include <string>
 #include <utility>
 #include <vector>

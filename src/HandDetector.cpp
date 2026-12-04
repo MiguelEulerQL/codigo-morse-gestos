@@ -5,9 +5,9 @@
 #include <cstdio>
 #include <filesystem>
 
-#ifdef __linux__
-#include <unistd.h>
-#endif
+#include <fstream>
+#include <iostream>
+#include <iterator>
 
 #include "Anchors.h"
 
@@ -31,18 +31,7 @@ cv::Mat blobNHWC(const cv::Mat& bgr, int S) {
     cv::Mat f;
     rgb.convertTo(f, CV_32F, 1.0 / 255.0);
     const int sz[4] = {1, S, S, 3};
-    cv::Mat blob(4, sz, CV_32F);
-    float* dst = blob.ptr<float>();
-    for (int y = 0; y < S; ++y) {
-        const cv::Vec3f* row = f.ptr<cv::Vec3f>(y);
-        float* drow = dst + static_cast<std::size_t>(y) * S * 3;
-        for (int x = 0; x < S; ++x) {
-            drow[x * 3 + 0] = row[x][0];
-            drow[x * 3 + 1] = row[x][1];
-            drow[x * 3 + 2] = row[x][2];
-        }
-    }
-    return blob;
+    return f.reshape(1, 4, sz);  // já está contíguo em ordem RGB intercalada
 }
 
 // Recorta e aplica padding (fiel ao MediaPipe). "shiftVec" desloca a caixa
@@ -94,35 +83,24 @@ void HandDetector::configurar(int quadrosDebounce) {
 bool HandDetector::modelosProntos() const { return modelosCarregados_; }
 
 bool HandDetector::carregarModelos(const std::string& pastaAssets) {
-    std::vector<std::string> dirs;
-    if (!pastaAssets.empty()) dirs.push_back(pastaAssets);
-    dirs.push_back("assets");
-    dirs.push_back("../assets");
-#ifdef __linux__
-    char buf[4096];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n > 0) {
-        buf[n] = '\0';
-        std::filesystem::path base = std::filesystem::path(buf).parent_path();
-        dirs.push_back((base / "assets").string());
-        dirs.push_back((base / "../assets").string());
+    modelosCarregados_ = false;
+    if (pastaAssets.empty()) return false;
+    const auto base = std::filesystem::u8path(pastaAssets) / "models";
+    auto lerRede = [&](const char* nome) {
+        std::ifstream f(base / nome, std::ios::binary);
+        if (!f) return cv::dnn::Net{};
+        std::vector<char> dados{std::istreambuf_iterator<char>(f), {}};
+        if (dados.empty()) return cv::dnn::Net{};
+        return cv::dnn::readNetFromONNX(dados.data(), dados.size());
+    };
+    try {
+        redePalma_ = lerRede("palm_detection_mediapipe_2023feb.onnx");
+        redeMao_ = lerRede("handpose_estimation_mediapipe_2023feb.onnx");
+        modelosCarregados_ = !redePalma_.empty() && !redeMao_.empty();
+    } catch (const cv::Exception& erro) {
+        std::cerr << "[MORSE] Falha ao importar modelo ONNX: " << erro.what() << "\n";
     }
-#endif
-
-    for (const auto& d : dirs) {
-        std::filesystem::path base(d);
-        cv::dnn::Net p = cv::dnn::readNet(
-            (base / "models" / "palm_detection_mediapipe_2023feb.onnx").string());
-        cv::dnn::Net m = cv::dnn::readNet(
-            (base / "models" / "handpose_estimation_mediapipe_2023feb.onnx").string());
-        if (!p.empty() && !m.empty()) {
-            redePalma_ = p;
-            redeMao_ = m;
-            modelosCarregados_ = true;
-            return true;
-        }
-    }
-    return false;
+    return modelosCarregados_;
 }
 
 HandDetector::Estado HandDetector::estado() const { return estado_; }
@@ -137,7 +115,7 @@ bool HandDetector::detectarPalma(const cv::Mat& bgr, cv::Rect& box,
     const int h = bgr.rows, w = bgr.cols;
     if (h <= 0 || w <= 0) return false;
 
-    // Letterbox 192x192 mantendo proporção, BGR->RGB, /255, NCHW.
+    // Letterbox 192x192 mantendo proporção, BGR->RGB, /255, NHWC.
     const float ratio = std::min(static_cast<float>(inSize) / h, static_cast<float>(inSize) / w);
     const int rw = static_cast<int>(w * ratio), rh = static_cast<int>(h * ratio);
     cv::Mat resized;
@@ -156,50 +134,26 @@ bool HandDetector::detectarPalma(const cv::Mat& bgr, cv::Rect& box,
     cv::Mat& delta = outs[0];      // 1 x 2016 x 18
     cv::Mat& scoreRaw = outs[1];   // 1 x 2016 x 1
     const int N = 2016;
+    if (scoreRaw.total() != N || delta.dims != 3 || delta.size[1] != N || delta.size[2] != 18)
+        return false;
     const float scale = static_cast<float>(std::max(w, h));
     const float biasX = left / ratio;  // bias em escala original
     const float biasY = top / ratio;
 
-    std::vector<cv::Rect> boxes;
-    std::vector<float> scores;
-    std::vector<std::array<float, 14>> lms;
-
-    for (int i = 0; i < N; ++i) {
-        const float s = scoreRaw.at<float>(0, i, 0);
-        const float score = 1.0f / (1.0f + std::exp(-s));  // sigmoide
-        if (score < 0.5f) continue;
-
-        const float* d = delta.ptr<float>(0, i);
-        const float cx = (d[0] / inSize + PALM_ANCHORS[i][0]) * scale - biasX;
-        const float cy = (d[1] / inSize + PALM_ANCHORS[i][1]) * scale - biasY;
-        const float bw = (d[2] / inSize) * scale;
-        const float bh = (d[3] / inSize) * scale;
-        boxes.push_back(cv::Rect(static_cast<int>(cx - bw / 2), static_cast<int>(cy - bh / 2),
-                                 static_cast<int>(bw), static_cast<int>(bh)));
-        scores.push_back(score);
-        std::array<float, 14> lm;
-        for (int k = 0; k < 14; k += 2) {
-            lm[k] = (d[4 + k] / inSize + PALM_ANCHORS[i][0]) * scale - biasX;
-            lm[k + 1] = (d[4 + k + 1] / inSize + PALM_ANCHORS[i][1]) * scale - biasY;
-        }
-        lms.push_back(lm);
-    }
-    if (boxes.empty()) return false;
-
-    std::vector<int> keep;
-    cv::dnn::NMSBoxes(boxes, scores, 0.5f, 0.3f, keep, 1.0f, 5000);
-    if (keep.empty()) return false;
-
-    // Melhor detecção (maior score entre as sobreviventes do NMS).
-    int best = keep[0];
-    float bestScore = scores[keep[0]];
-    for (int k : keep) {
-        if (scores[k] > bestScore) { bestScore = scores[k]; best = k; }
-    }
-    box = boxes[best];
-    conf = bestScore;
+    // Só usamos a palma mais provável. Ela também seria a primeira mantida
+    // pela supressão de caixas sobrepostas. A sigmoide preserva essa ordem.
+    const float* logits = scoreRaw.ptr<float>();
+    const int best = static_cast<int>(std::max_element(logits, logits + N) - logits);
+    if (logits[best] <= 0.0f) return false;  // probabilidade <= 0.5
+    const float* d = delta.ptr<float>(0, best);
+    auto x = [&](float v) { return (v / inSize + PALM_ANCHORS[best][0]) * scale - biasX; };
+    auto y = [&](float v) { return (v / inSize + PALM_ANCHORS[best][1]) * scale - biasY; };
+    const float bw = d[2] / inSize * scale, bh = d[3] / inSize * scale;
+    box = cv::Rect(static_cast<int>(x(d[0]) - bw / 2), static_cast<int>(y(d[1]) - bh / 2),
+                   static_cast<int>(bw), static_cast<int>(bh));
+    conf = 1.0f / (1.0f + std::exp(-logits[best]));
     marcos.clear();
-    for (int k = 0; k < 14; k += 2) marcos.push_back(cv::Point2f(lms[best][k], lms[best][k + 1]));
+    for (int k = 0; k < 14; k += 2) marcos.emplace_back(x(d[4 + k]), y(d[5 + k]));
     return true;
 }
 

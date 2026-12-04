@@ -10,34 +10,28 @@ inline void sobrepor(cv::Mat& quadro, const cv::Mat& png, int x, int y, double e
     if (escala != 1.0) {
         cv::resize(png, img, cv::Size(), escala, escala, cv::INTER_AREA);
     }
-    if (img.channels() == 3) {
-        cv::cvtColor(img, img, cv::COLOR_BGR2BGRA);
-    }
-    if (img.channels() != 4) return;
-
     cv::Rect alvo(x, y, img.cols, img.rows);
     cv::Rect recorte = alvo & cv::Rect(0, 0, quadro.cols, quadro.rows);
     if (recorte.width <= 0 || recorte.height <= 0) return;
 
     cv::Mat pedaco = img(cv::Rect(recorte.x - x, recorte.y - y, recorte.width, recorte.height));
 
-    std::vector<cv::Mat> canais;
-    cv::split(pedaco, canais);  // BGRA
-    cv::Mat fg;
-    cv::merge(std::vector<cv::Mat>{canais[0], canais[1], canais[2]}, fg);
-
-    cv::Mat alpha;
-    canais[3].convertTo(alpha, CV_32F, 1.0 / 255.0);
-    cv::Mat a3;
-    cv::merge(std::vector<cv::Mat>{alpha, alpha, alpha}, a3);
-
-    cv::Mat fundo = quadro(recorte).clone();
-    cv::Mat fgF, fundoF;
-    fg.convertTo(fgF, CV_32F);
-    fundo.convertTo(fundoF, CV_32F);
-
-    cv::Mat saida = fgF.mul(a3) + fundoF.mul(cv::Scalar::all(1.0) - a3);
-    saida.convertTo(quadro(recorte), CV_8U);
+    cv::Mat destino = quadro(recorte);
+    if (pedaco.type() == CV_8UC3) {
+        pedaco.copyTo(destino);
+        return;
+    }
+    if (pedaco.type() != CV_8UC4) return;
+    for (int linha = 0; linha < recorte.height; ++linha) {
+        const auto* src = pedaco.ptr<cv::Vec4b>(linha);
+        auto* dst = destino.ptr<cv::Vec3b>(linha);
+        for (int col = 0; col < recorte.width; ++col) {
+            const int a = src[col][3];
+            if (a == 0) continue;
+            for (int c = 0; c < 3; ++c)
+                dst[col][c] = static_cast<uchar>((src[col][c] * a + dst[col][c] * (255 - a) + 127) / 255);
+        }
+    }
 }
 
 // Desenha um retângulo translúcido com recorte seguro (nunca sai do quadro).

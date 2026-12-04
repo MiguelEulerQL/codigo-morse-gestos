@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cmath>
+#include "Imagem.h"
 
 #include "Overlay.h"
 
 bool CoinRain::carregar(const std::string& caminhoPng) {
     if (caminhoPng.empty()) return false;
-    img_ = cv::imread(caminhoPng, cv::IMREAD_UNCHANGED);
+    img_ = lerPng(std::filesystem::u8path(caminhoPng));
     tem_ = !img_.empty();
     return tem_;
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 
 void WavGenerator::escreverU16(std::ostream& os, unsigned short v) {
@@ -23,7 +24,7 @@ bool WavGenerator::gerarTom(const std::string& caminho, double frequencia, int m
     const int n = static_cast<int>(AMOSTRAS_POR_SEGUNDO * ms / 1000.0);
     if (n <= 0) return false;
 
-    std::ofstream f(caminho, std::ios::binary);
+    std::ofstream f(std::filesystem::u8path(caminho), std::ios::binary);
     if (!f) return false;
 
     const int bytesDados = n * 2;
@@ -68,7 +69,7 @@ bool WavGenerator::gerarTom(const std::string& caminho, double frequencia, int m
 bool WavGenerator::gerarMelodia(const std::string& caminho,
                                 const std::vector<std::pair<double, int>>& notas,
                                 double volume) {
-    std::ofstream f(caminho, std::ios::binary);
+    std::ofstream f(std::filesystem::u8path(caminho), std::ios::binary);
     if (!f) return false;
 
     // Calcula o tamanho total (notas + 15ms de silencio entre elas).

@@ -13,6 +13,8 @@ static void ajuda() {
         "  --pratica | --palavra | --livre   pular o menu\n"
         "  --alvo <letra>      forca a letra alvo (testes)\n"
         "  --rodadas <n>       parar apos n letras decodificadas (testes)\n"
+        "  --teclado           jogar sem abrir a camera\n"
+        "  --diagnostico       verificar imagens e modelos sem abrir a camera\n"
         "  --headless          sem janela; salva frames em captura/\n"
         "  --no-sound          desativa o som\n"
         "  --debug             mostra informacoes de deteccao\n";
@@ -30,7 +32,10 @@ int main(int argc, char** argv) {
             std::cerr << "faltou argumento para " << a << "\n";
             return "";
         };
-        if (a == "--video") cfg.video = prox();
+        if (a == "--help" || a == "-h") { ajuda(); return 0; }
+        if (a == "--diagnostico") cfg.diagnostico = true;
+        else if (a == "--teclado") cfg.usarTeclado = true;
+        else if (a == "--video") cfg.video = prox();
         else if (a == "--camera") cfg.indiceCamera = paraInt(prox(), 0);
         else if (a == "--assets") cfg.assetsDir = prox();
         else if (a == "--pratica") cfg.modo = 1;
